@@ -121,13 +121,14 @@ def filter_fuzzy(items: list, needle: str, key: Callable[[Any], str]) -> list:
 class ConfirmModal(ModalScreen[bool]):
     """通用确认框：三段式（标题栏 / 内容 / 按钮栏）。
 
-    回车 = 确认；``default_yes=False``（不可逆操作）时回车不直接放行，须点确认按钮。
-    Esc / 取消 = 否。
+    回车触发**当前焦点按钮**：``default_yes=True`` 时初始焦点在「确认」，回车即确认；
+    不可逆操作用 ``default_yes=False``，初始焦点落在「取消」——回车仍然有响应（=放弃），
+    要确认必须 Tab 过去或直接点击，避免误按回车造成损失。Esc / Ctrl+C 始终为否。
     """
 
     DEFAULT_CSS = """
     ConfirmModal { align: center middle; }
-    ConfirmModal > .modal-box { width: 76; }
+    ConfirmModal > .modal-box { width: 76; max-width: 95%; }
     ConfirmModal .cf-msg { height: auto; }
     """
 
@@ -150,14 +151,10 @@ class ConfirmModal(ModalScreen[bool]):
                 yield Button(self.no_label, id="no", variant="default")
                 yield Button(self.yes_label, id="yes", variant="primary" if self.default_yes else "error")
 
-    def on_key(self, event) -> None:
-        if event.key == "enter":
-            event.stop()
-            event.prevent_default()
-            # default_yes=False 表示不可逆操作：回车不直接放行，必须点按钮确认
-            # （Tab 到按钮再回车等价于点击，由 Button 自己处理）。
-            if self.default_yes:
-                self.dismiss(True)
+    def on_mount(self) -> None:
+        """回车触发焦点按钮：可逆操作聚焦「确认」，不可逆操作聚焦「取消」。"""
+        with contextlib.suppress(NoMatches):
+            self.query_one("#yes" if self.default_yes else "#no", Button).focus()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         self.dismiss(event.button.id == "yes")
@@ -173,7 +170,7 @@ class InputModal(ModalScreen[str | None]):
 
     DEFAULT_CSS = """
     InputModal { align: center middle; }
-    InputModal > .modal-box { width: 80; }
+    InputModal > .modal-box { width: 80; max-width: 95%; }
     InputModal .im-error { color: $error; height: auto; }
     InputModal .im-hint { color: $text-muted; height: auto; }
     InputModal .im-msg { height: auto; margin-bottom: 1; }
@@ -270,7 +267,7 @@ class FormModal(ModalScreen["dict | None"]):
 
     DEFAULT_CSS = """
     FormModal { align: center middle; }
-    FormModal > .modal-box { width: 92; min-height: 24; }
+    FormModal > .modal-box { width: 92; max-width: 95%; min-height: 24; }
     FormModal .frm-note { color: $text-muted; height: auto; }
     FormModal .frm-row { height: auto; margin-bottom: 1; }
     FormModal .frm-label { width: 16; height: 1; content-align: right middle; text-style: bold; margin-right: 1; }
@@ -428,7 +425,7 @@ class OutputModal(ModalScreen[None]):
 
     DEFAULT_CSS = """
     OutputModal { align: center middle; }
-    OutputModal > .modal-box { width: 100; height: 90%; }
+    OutputModal > .modal-box { width: 100; max-width: 95%; height: 90%; }
     OutputModal .out-body { height: 1fr; border: none; padding: 0 1; }
     """
 

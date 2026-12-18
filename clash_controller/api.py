@@ -1,5 +1,6 @@
+import ipaddress
 import json
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import requests
 
@@ -71,15 +72,30 @@ class ClashAPI:
         else:
             self.session = requests.Session()
 
-    def _is_local(self):
+        # Local management traffic must never go through the environment proxy:
+        # otherwise in global mode the request is routed through mihomo's own
+        # proxy port and comes back as 502. Remote endpoints keep env proxies.
+        if self._is_local():
+            self.session.trust_env = False
+
+    def _is_local(self) -> bool:
         # Determine if the configured base_url points to a local service.
+        # Local management traffic must bypass the environment proxy.
         try:
-            if self.base_url.startswith('http+unix://'):
+            if self.base_url.startswith(("http+unix://", "npipe://")):
                 return True
-            lower = self.base_url.lower()
-            return '127.0.0.1' in lower or 'localhost' in lower or '::1' in lower
+            host = (urlparse(self.base_url).hostname or "").lower()
         except Exception:
             return False
+        if host in {"localhost", "ip6-localhost", "ip6-loopback"}:
+            return True
+        if host.endswith(".local") or host.endswith(".home.arpa"):
+            return True
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            return False
+        return ip.is_loopback or ip.is_private or ip.is_link_local
 
     def _request(
         self, method, endpoint, params=None, json_data=None, stream=False,
@@ -129,7 +145,11 @@ class ClashAPI:
             if response.status_code == 204 or not response.content:
                 if self.debug:
                     self._log(f"[DEBUG] Response: status={response.status_code} (no content)")
-                return {"status": "success", "status_code": response.status_code}, None
+                ok = 200 <= response.status_code < 300
+                return {
+                    "status": "success" if ok else "error",
+                    "status_code": response.status_code,
+                }, None
 
             # Try JSON first, fall back to text
             parsed = _parse_body(response)
@@ -168,7 +188,11 @@ class ClashAPI:
                 if response.status_code == 204 or not response.content:
                     if self.debug:
                         self._log(f"[DEBUG] Response after retry: status={response.status_code} (no content)")
-                    return {"status": "success"}, None
+                    ok = 200 <= response.status_code < 300
+                    return {
+                        "status": "success" if ok else "error",
+                        "status_code": response.status_code,
+                    }, None
 
                 if self.debug:
                     raw = _decode_body(response)[:4096]
@@ -526,14 +550,17 @@ def interpret_api_result(action_desc: str, result, error) -> tuple[str, str]:
             else:
                 short_msg = ''
 
-            success = status_val in ('success', 'ok', 'done', 'true') or (
-                isinstance(status_code, int) and status_code in (200, 201, 202, 204)
+            success = status_val in ('success', 'ok', 'done', 'true') and (
+                status_code is None
+                or (isinstance(status_code, int) and 200 <= status_code < 300)
             )
             if success:
                 return (f"已成功{action_desc}。" + (f" 提示：{short_msg}" if short_msg else ""), "ok")
             if short_msg:
                 return (f"{action_desc}: {short_msg}", "warn")
-            return (f"{action_desc}已完成（请查看详情）。", "ok")
+            if status_code is not None:
+                return (f"{action_desc}失败（HTTP {status_code}）。", "err")
+            return (f"{action_desc}未完成（请查看详情）。", "warn")
 
         text = str(result) if result is not None else ''
         return (f"{action_desc}: {text}" if text else f"已成功{action_desc}。", "ok")

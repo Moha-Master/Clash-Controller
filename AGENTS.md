@@ -2,7 +2,7 @@
 
 # 第一部分 · UI 开发统一规范
 
-> 本部分在 aliyun-controller、`../clash-controller`、`../litellm-controller`、`../llm-price-compare` 四项目间**保持同一份文本**（个别差异会显式标注）。任何一侧修订必须同步其余项目，保证各项目的 Agent 拿到相同标准。
+> 本部分在 aliyun-controller、`../clash-controller`、`../litellm-controller`、`../llm-price-compare`、`../yt-dlp-controller` 五项目间**保持同一份文本**（个别差异会显式标注；§7.1 键位对照与 §14 组件对照表目前只覆盖前四个项目）。任何一侧修订必须同步其余项目，保证各项目的 Agent 拿到相同标准。
 > 依据均为本地 Textual 8.2.8 实测结论，逐条验证记录见 `docs/textual-dev-guide.md`。
 
 ## 1. 技术栈与代码质量
@@ -50,9 +50,10 @@
 - **`Button` 全局单行**：各项目 `app.tcss` 统一 `Button { height: 1; border: none; min-width: 0; padding: 0 1 }` + `Button:focus { text-style: bold reverse }`（等价于旧 `compact=True`，调用处不再传）；变体色（primary/error/…）即背景色。**同属性下 app.tcss 元素规则会压过一切 widget `DEFAULT_CSS` 类/ID 规则**，加全局控件样式前必须审查小尺寸控件（见 §12）。
 - 全部模态为 `ModalScreen[T]`，统一三段式：`.modal-title`（`border-bottom: hkey`）→ 内容区 → `.btn-row`（`border-top: hkey; dock: bottom; align-horizontal: right`）。
 - 按钮语义：default=一般、primary=推荐、error=危险；顺序 `[取消] [主操作] … [危险放最右]`。
-- `ConfirmModal`：回车=确认；不可逆操作 `default_yes=False`（确认按钮变 error 色、回车不再直接放行按钮，仅按钮点击生效）。
+- `ConfirmModal`：**回车 = 触发当前焦点按钮**（不再无条件确认）。可逆操作 `default_yes=True`：`on_mount` 聚焦「确认」，回车即确认；不可逆操作 `default_yes=False`：确认按钮变 error 色且 `on_mount` 聚焦「取消」——回车仍然响应（等于放弃），必须 Tab 到「确认」或直接点击才放行。`on_key` 里不要再拦回车。
 - `InputModal`：单行 + validator，留空=不更改语义由调用方决定；`[取消][确定]`。
-- `FormModal`：字段 `kind: text | password | choice | switch | note`（clash/litellm 另有 `textarea` 供长文本如私钥；litellm 另有 `browse`：Input + 「选择…」弹 `PickModal` 回填）。
+- `FormModal`：字段 `kind: text | password | choice | switch | browse | note`（clash/litellm 另有 `textarea` 供长文本如私钥；`browse` = Input + 「选择…」弹 `PickModal` 回填，`choice` 也可带 `pick_items` 在 Select 旁加「更多…」按钮）。
+  - 动态字段：`FormField.show_if: Callable[[dict], bool]` 按当前原始值过滤；`FormField.driver=True` 的 choice 变化时调用 `dynamic_fields()`，由 `FormModal.rebuild_fields()` 用 `remove_children()` + `mount_all()` **真实增删行**（保留同名字段值、清空 `#frm-error`、重建后聚焦 driver）。**严禁用行内 `display` 切换**（隐藏 Input 不进 Tab 焦点链）。
 - 字段过多的复合表单（如模型参数、路由组成员勾选）用 **sheet 式模态**：`ModalScreen` + `.modal-box` 定宽（≤104）/ `height 88~90%` + `.modal-title` + `VerticalScroll` 内容 + docked `.btn-row`；不拆多步问询弹窗串联。Input/Select 一律 `compact=True`；`.frm-row { margin-bottom: 1 }`、无 hint 行高恰好 1；`.modal-box { min-height: 24 }`；底部错误行 `#frm-error`（validator 失败提示且不关闭）。
   - 密码框：占位符使用 `widgets.mask_secret()` 脱敏显示，**留空 = 保持原值**。
   - 布尔开关：表单内 `kind="switch"`（Switch 用 `border: none; height: 1` 压单行），**不要**独立动作按钮、不要 Checkbox。
@@ -60,6 +61,8 @@
   - `extra_buttons`（按按钮 id 返回结果）与功能型按钮必须互斥：如 litellm 的 `browse`「选择…」按钮在 `on_button_pressed` 里按 `.frm-browse` 类名排除，否则会被当额外按钮误 dismiss（历史事故：编辑 Upstream provider 崩溃）。
   - 焦点：`on_mount` 聚焦第一个字段；Tab/Shift+Tab 轮切（Screen 原生焦点链）；Enter（Input.Submitted）= 提交；Esc / Ctrl+C = 取消。
 - `OutputModal`：只读长文本，VerticalScroll + `[关闭]`。
+- `PickModal`（从 litellm 移植）：模糊筛选单选列表，`ModalScreen[PickItem | None]`，搜索框 + OptionList + `HINT_PICK` + docked `.btn-row`；`PickItem.display()` 参与模糊匹配，`disabled` 项不可选。
+- **定宽 `.modal-box` 必须有窄屏兜底**：写成 `width: 92; max-width: 95%`（aliyun/clash/litellm/lpc 现状）或 `width: 90%; max-width: 92`（yt-dlp 写法）皆可，禁止裸 `width: N`——固定宽度在窄终端（<100 列）会顶破屏幕。改完必须实测窄屏 `region.right <= screen.width`。
 - **不要用行内 `display` 切换做就地编辑**——隐藏 Input 不进 Tab 焦点链、编辑态难以退出（已被否，用 FormModal）。
 - 调用：worker 内 `await app.push_screen_wait(modal)`；事件回调里 `app.push_screen(modal, callback)`。
 
@@ -69,7 +72,7 @@
 |---|---|
 | `↑↓←→` | 移动焦点/光标 |
 | `Tab` / `Shift+Tab` | 轮切焦点（表单内轮切字段） |
-| `Enter` | 确认 / 提交 / 执行所选行 |
+| `Enter` | 确认 / 提交 / 执行所选行（确认框里 = **当前焦点按钮**，见 §6） |
 | `Esc` / `Ctrl+C` | 关闭层级：**浮层 > 模态 > 返回上一页**；**根屏 / 主菜单为退出程序**（Textual 无默认 Esc，每屏必须自绑） |
 | `Ctrl+Q` | **任意界面**直接退出程序（App priority 绑定，浮层 / 模态 / 输入态均生效） |
 | `Home/End/PgUp/PgDn` | 功能页（PageScreen）滚动（不抢 Input 的文本导航） |
@@ -198,8 +201,8 @@
 | `ui.PageScreen` / `ui.LOGO_*` | ✅ | ✅ | ✅ | ✅（PageScreen 骨架；看板根屏无 LOGO） |
 | `ui.MonthPicker` / `ui.QuotaBar` | ✅（账期/额度场景） | ➖ 无场景未搬运 | ➖ 无场景未搬运 | ➖ 无场景未搬运 |
 | `widgets.ClickTable` / `HintBar` / `MenuMarquee` / `shorten` / `rcell` / `fit_table_columns` | ✅ | ✅ | ✅ | ✅（全套辅助；看板表自适应列宽） |
-| `widgets` 四模态 | ✅（FormModal 无 textarea） | ✅（FormModal 多 `textarea` kind） | ✅（FormModal 多 `textarea` + `browse` 字段） | ✅（FormModal 无 textarea；设置页派生动态 pricing） |
-| `PickModal` / `MultiPickModal` 选择弹窗 | ➖ | ➖ | ✅（litellm 特有：项目选择 / 模糊多选） | ➖ |
+| `widgets` 四模态 | ✅（FormModal 无 textarea，另有 `browse` / `show_if` / 动态字段） | ✅（FormModal 多 `textarea` kind） | ✅（FormModal 多 `textarea` + `browse` 字段） | ✅（FormModal 无 textarea；设置页派生动态 pricing） |
+| `PickModal` / `MultiPickModal` 选择弹窗 | ✅（`PickModal`；`MultiPickModal` 未移植） | ➖ | ✅（litellm 特有：项目选择 / 模糊多选） | ➖ |
 | sheet 式大表单（ModalScreen） | ➖ | ➖（用 FormModal 足够） | ✅（ModelFormScreen / GroupFormScreen / ModelMetaFormScreen） | ➖（用 FormModal 足够） |
 | 模糊筛选 `filter_fuzzy` | ✅ | ✅ | ✅ | ✅ |
 
@@ -313,6 +316,7 @@ clash_controller/
 ## 验证（本项目脚本）
 
 - `/tmp/opencode/clash_check.py`（纯逻辑 + 基础挂载）、`/tmp/opencode/clash_ui_check.py`（55 断言：根屏/单击连接与双击部署/Ctrl 键位/模态紧凑/switch/浮层菜单/Esc 层级/流式面板/窄终端 44 列）、`/tmp/opencode/clash_loading_check.py`（11 断言：概览覆盖层/轮询不闪/设置就地忙碌态）、`/tmp/opencode/overview_filter_check.py`（概览筛选/排序/列宽）、`/tmp/opencode/nodes_check.py`（节点页：归一化逻辑、组下拉与隐藏组、延迟/失败/未测、排序沉底、搜索、指定/恢复自动、provider 作用域测速、整组确认与 504、列宽与单滚动条、120×40 + 80×24）、`/tmp/opencode/encoding_uac_check.py`（订阅编码矩阵 UTF-8/GBK/UTF-16/BOM/CRLF、哈希稳定、原子写入与备份、只读目录报错、helper 对含中文空格路径的 argv 往返、profiles.json BOM/UTF-16）、`/tmp/opencode/deploy_flow_check.py`（ConfigScreen 拉取→比对→部署→重载全链路，monkeypatch 服务层）、`/tmp/opencode/api_encoding_check.py`（ClashAPI 响应体：text/plain 无 charset / GBK / 非 JSON / 空体 / debug 日志的中文不乱码与返回契约）、`/tmp/opencode/profile_form_check.py`（Windows 文案下端点表单：标签 16 列不超宽、长提示完整换行、窄屏可滚动、_collect 校验）、`/tmp/opencode/uac_wait_check.py`（提权链路 17 项：无状态文件但内容已更新须判成功、ERR 透传、句柄退出即快速失败、退出码非 0 提示拦截、提权命令行不含 PowerShell/base64 特征、令牌四态与降级、write_local_config 决策表、ReplaceFileW 参数顺序与 5/32/1176 三类失败分支、write_status 容错、helper 入口带回可读原因、ShellExecuteEx 封装分支、SHELLEXECUTEINFOW 字段偏移）、`/tmp/opencode/uac_overlay_check.py`（UAC 阶段文案经 worker 线程回调同步到忙碌遮罩标题、非 UAC 日志只进日志页），可作新脚本模板。
+- `/tmp/opencode/clash_confirm_check.py`（23 断言：ConfirmModal 回车 = 当前焦点按钮（可逆回车确认 / 不可逆回车放弃、Tab+回车、点击、Esc）、真实危险入口（设置页升级内核）回车不下发、60×20 窄屏 ConfirmModal/FormModal 不越界）。
 - 做法：`CLASH_CONTROLLER_CONFIG_DIR` 指向临时目录并写 `profiles.json` / `config_providers.json`；`app.get_api = lambda: FakeAPI()` 屏蔽网络；FakeAPI 要带状态（`toggle_tun`/`set_mode` 改变 `get_configs` 返回值）。
 
 ## 提交
